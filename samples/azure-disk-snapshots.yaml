@@ -1,0 +1,211 @@
+# Azure Disk Volume Snapshots
+# Examples showing how to create and use volume snapshots
+
+---
+# Volume Snapshot Class for Azure Disks
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: azure-disk-snapshot-class
+  annotations:
+    snapshot.storage.kubernetes.io/is-default-class: "true"
+driver: disk.csi.azure.com
+deletionPolicy: Delete
+parameters:
+  # Snapshot location (same as source disk by default)
+  # location: eastus
+  # Resource group for snapshots (uses same as source disk by default)
+  # resourceGroup: my-snapshots-rg
+
+---
+# Example: Create a PVC for demonstration
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: source-pvc
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: azure-disk-premium
+  resources:
+    requests:
+      storage: 10Gi
+
+---
+# Example: Pod using the PVC to create some data
+apiVersion: v1
+kind: Pod
+metadata:
+  name: data-writer
+  namespace: default
+spec:
+  containers:
+  - name: writer
+    image: busybox
+    command: ['sh', '-c']
+    args:
+    - |
+      echo "Writing initial data..."
+      echo "Important data created on $(date)" > /data/important-file.txt
+      echo "Application logs" > /data/app.log
+      echo "Configuration data" > /data/config.json
+      echo "Data written successfully"
+      sleep 3600
+    volumeMounts:
+    - name: data-volume
+      mountPath: /data
+  volumes:
+  - name: data-volume
+    persistentVolumeClaim:
+      claimName: source-pvc
+  restartPolicy: Never
+
+---
+# Create a snapshot of the volume
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: my-volume-snapshot
+  namespace: default
+spec:
+  volumeSnapshotClassName: azure-disk-snapshot-class
+  source:
+    persistentVolumeClaimName: source-pvc
+
+---
+# Create a new PVC from the snapshot
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: restored-pvc
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: azure-disk-premium
+  resources:
+    requests:
+      storage: 10Gi
+  dataSource:
+    name: my-volume-snapshot
+    kind: VolumeSnapshot
+    apiGroup: snapshot.storage.k8s.io
+
+---
+# Pod using the restored PVC to verify data
+apiVersion: v1
+kind: Pod
+metadata:
+  name: data-reader
+  namespace: default
+spec:
+  containers:
+  - name: reader
+    image: busybox
+    command: ['sh', '-c']
+    args:
+    - |
+      echo "Reading restored data..."
+      echo "Contents of important-file.txt:"
+      cat /data/important-file.txt
+      echo "Contents of app.log:"
+      cat /data/app.log
+      echo "Contents of config.json:"
+      cat /data/config.json
+      echo "Data verification completed"
+      sleep 3600
+    volumeMounts:
+    - name: data-volume
+      mountPath: /data
+  volumes:
+  - name: data-volume
+    persistentVolumeClaim:
+      claimName: restored-pvc
+  restartPolicy: Never
+
+---
+# Scheduled backup using CronJob
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: scheduled-backup
+  namespace: default
+spec:
+  schedule: "0 2 * * *"  # Daily at 2 AM
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: backup
+            image: bitnami/kubectl:latest
+            command: ['sh', '-c']
+            args:
+            - |
+              # Create snapshot with timestamp
+              SNAPSHOT_NAME="backup-$(date +%Y%m%d-%H%M%S)"
+              cat << EOF | kubectl apply -f -
+              apiVersion: snapshot.storage.k8s.io/v1
+              kind: VolumeSnapshot
+              metadata:
+                name: ${SNAPSHOT_NAME}
+                namespace: default
+                labels:
+                  backup-type: scheduled
+                  source-pvc: source-pvc
+              spec:
+                volumeSnapshotClassName: azure-disk-snapshot-class
+                source:
+                  persistentVolumeClaimName: source-pvc
+              EOF
+              echo "Backup snapshot created: ${SNAPSHOT_NAME}"
+              
+              # Optional: Clean up old snapshots (keep last 7 days)
+              kubectl get volumesnapshots -o json | \
+              jq -r '.items[] | select(.metadata.labels."backup-type" == "scheduled" and (.metadata.creationTimestamp | fromdateiso8601) < (now - 604800)) | .metadata.name' | \
+              while read snapshot; do
+                kubectl delete volumesnapshot "$snapshot"
+                echo "Deleted old snapshot: $snapshot"
+              done
+          restartPolicy: OnFailure
+          serviceAccountName: backup-service-account
+
+---
+# Service Account for backup operations
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backup-service-account
+  namespace: default
+
+---
+# Role for backup operations
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: backup-role
+  namespace: default
+rules:
+- apiGroups: ["snapshot.storage.k8s.io"]
+  resources: ["volumesnapshots"]
+  verbs: ["get", "list", "create", "delete"]
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["get", "list"]
+
+---
+# Role binding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backup-role-binding
+  namespace: default
+subjects:
+- kind: ServiceAccount
+  name: backup-service-account
+  namespace: default
+roleRef:
+  kind: Role
+  name: backup-role
+  apiGroup: rbac.authorization.k8s.io

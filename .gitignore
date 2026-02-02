@@ -1,0 +1,92 @@
+# Gitignore for Kubernetes Testing Environment
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.vim/
+
+# Temporary files
+*.tmp
+*.temp
+/tmp/
+.cache/
+
+# Logs
+*.log
+logs/
+
+# Azure credentials (IMPORTANT: Never commit credentials)
+azure.json
+*.pem
+*.key
+service-account.json
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Kubernetes config files with sensitive data
+kubeconfig
+kubeconfig.*
+config
+config.*
+
+# Test and build artifacts
+test-results/
+coverage/
+*.test
+*.coverage
+
+# Node modules (if any JavaScript tools are added)
+node_modules/
+npm-debug.log*
+
+# Python cache (if any Python tools are added)
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Backup files
+*.bak
+*.backup
+*.orig
+
+# Runtime directories
+run/
+var/
+
+# Local development overrides
+local-config/
+dev-overrides/
+
+# Kubernetes testing artifacts
+test-namespace/
+*.kubeconfig
+
+# Azure specific
+*.publishsettings
+
+# Helm charts (if added later)
+charts/*.tgz
+
+# Terraform state files (if Terraform is used)
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Local script outputs
+install-*.log
+setup-*.log

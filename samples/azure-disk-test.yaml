@@ -1,0 +1,70 @@
+# Azure Disk CSI Test Resources
+# This file contains resources to test Azure Disk functionality
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: azure-disk-test-pvc
+  namespace: azure-disk-test
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: azure-disk-standard
+  resources:
+    requests:
+      storage: 10Gi
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: azure-disk-test-pod
+  namespace: azure-disk-test
+  labels:
+    app: azure-disk-test
+spec:
+  containers:
+  - name: azure-disk-container
+    image: busybox
+    command: ['sh', '-c']
+    args:
+    - |
+      echo "Azure Disk CSI Test Pod Started"
+      echo "Mounting Azure disk at /mnt/azure"
+      ls -la /mnt/azure
+      df -h /mnt/azure
+      echo "Writing test data..."
+      echo "$(date): Azure Disk mounted successfully" > /mnt/azure/mount-test.log
+      echo "Test completed. Sleeping..."
+      while true; do sleep 3600; done
+    volumeMounts:
+    - name: azure-disk-volume
+      mountPath: /mnt/azure
+    resources:
+      requests:
+        memory: "64Mi"
+        cpu: "50m"
+      limits:
+        memory: "128Mi"
+        cpu: "100m"
+  volumes:
+  - name: azure-disk-volume
+    persistentVolumeClaim:
+      claimName: azure-disk-test-pvc
+  restartPolicy: Always
+
+---
+# Service to expose the test pod (optional)
+apiVersion: v1
+kind: Service
+metadata:
+  name: azure-disk-test-service
+  namespace: azure-disk-test
+spec:
+  selector:
+    app: azure-disk-test
+  ports:
+  - port: 80
+    targetPort: 8080
+  type: ClusterIP

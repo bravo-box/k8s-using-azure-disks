@@ -1,0 +1,123 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: multi-container-app
+  namespace: default
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: multi-container-app
+  template:
+    metadata:
+      labels:
+        app: multi-container-app
+    spec:
+      containers:
+      # Main application container
+      - name: web-app
+        image: nginx:1.21
+        ports:
+        - containerPort: 80
+        volumeMounts:
+        - name: shared-data
+          mountPath: /usr/share/nginx/html
+        - name: nginx-config
+          mountPath: /etc/nginx/conf.d
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "128Mi"
+            cpu: "100m"
+      
+      # Sidecar container for log processing
+      - name: log-processor
+        image: busybox
+        command: ['sh', '-c']
+        args:
+        - |
+          while true; do
+            echo "$(date): Processing logs from $(hostname)" >> /shared/access.log
+            sleep 30
+          done
+        volumeMounts:
+        - name: shared-data
+          mountPath: /shared
+        resources:
+          requests:
+            memory: "32Mi"
+            cpu: "25m"
+          limits:
+            memory: "64Mi"
+            cpu: "50m"
+      
+      # Init container to setup initial content
+      initContainers:
+      - name: setup-content
+        image: busybox
+        command: ['sh', '-c']
+        args:
+        - |
+          echo '<!DOCTYPE html>
+          <html>
+          <head><title>Multi-Container Demo</title></head>
+          <body>
+            <h1>Multi-Container Application</h1>
+            <p>This page is served by the main container.</p>
+            <p>Logs are being processed by a sidecar container.</p>
+            <p>Initial setup was done by an init container.</p>
+          </body>
+          </html>' > /shared/index.html
+        volumeMounts:
+        - name: shared-data
+          mountPath: /shared
+      
+      volumes:
+      - name: shared-data
+        emptyDir: {}
+      - name: nginx-config
+        configMap:
+          name: nginx-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-config
+  namespace: default
+data:
+  default.conf: |
+    server {
+        listen 80;
+        server_name localhost;
+        
+        location / {
+            root /usr/share/nginx/html;
+            index index.html;
+        }
+        
+        location /logs {
+            alias /usr/share/nginx/html/access.log;
+            add_header Content-Type text/plain;
+        }
+        
+        location /health {
+            access_log off;
+            return 200 "OK\n";
+            add_header Content-Type text/plain;
+        }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: multi-container-service
+  namespace: default
+spec:
+  selector:
+    app: multi-container-app
+  ports:
+    - port: 80
+      targetPort: 80
+  type: ClusterIP
